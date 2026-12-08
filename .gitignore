@@ -1,0 +1,21 @@
+# Build output
+build/
+app/build/
+.gradle/
+.kotlin/
+captures/
+*.apk
+*.aab
+
+# IDE
+.idea/
+*.iml
+
+# Local / sensitive
+local.properties
+*.jks
+*.keystore
+
+# OS / temporary
+.DS_Store
+reference-bird.png

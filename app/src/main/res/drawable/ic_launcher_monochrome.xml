@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lumen themed (monochrome) icon: the traced right-facing bird head; eye and throat arc are negative space. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+  <path android:fillType="evenOdd" android:fillColor="#FFFFFFFF" android:pathData="M86.33,50 C82.49,44.7 81.11,41.89 74.56,40.49 C64.43,22.03 51.29,32.57 40.7,28.78 C39.52,28.36 37.25,26.35 36.73,25.97 C37.31,29.77 36.34,33.63 40.7,35.81 C38.6,37.74 35.86,42.58 35.86,50.32 C35.86,61.06 43.54,68.89 52.82,73.22 C57.14,75.24 61.91,76.27 66.5,77.44 C64.14,75.79 61.31,74.07 59.73,71.61 C51.59,58.95 64.57,43.64 78.75,46.68 C81.94,47.37 83.45,48.43 86.33,50 Z M54.72,40.85 a5.5,5.5 0 1,0 11,0 a5.5,5.5 0 1,0 -11,0 Z"/>
+  <path android:fillColor="#FFFFFFFF" android:pathData="M86.33,50 C82.84,49.19 78.78,47.16 75.21,47.42 C60.84,48.45 53.43,64.34 62.95,73.87 C64.55,75.47 67.1,76.56 69.08,77.57 C70.69,77.67 72.14,77.7 73.75,77.7 C67.47,62.86 61.95,50 86.33,50 Z"/>
+</vector>
