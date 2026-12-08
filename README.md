@@ -1,4 +1,6 @@
-# Lumen
+<p align="center"><img src="docs/icon.png" width="128" alt="Lumen app icon"></p>
+
+<h1 align="center">Lumen</h1>
 
 A habit tracker for Android with a HyperOS-style Liquid Glass design, built with Jetpack Compose.
 
