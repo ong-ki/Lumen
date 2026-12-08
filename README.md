@@ -31,3 +31,6 @@ Requirements: JDK 17 and the Android SDK (API 35).
 `./gradlew assembleDemo` builds a separate **Lumen Demo** app (`com.habittrack.app.demo`) that installs beside the real one and seeds a month of sample habits, for screenshots.
 
 Package: `com.habittrack.app` · minSdk 26 · Room for storage.
+
+## License
+Released under the [MIT License](LICENSE).
