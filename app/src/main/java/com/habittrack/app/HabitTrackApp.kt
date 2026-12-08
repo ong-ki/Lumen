@@ -14,7 +14,7 @@ import kotlinx.coroutines.launch
 
 private fun com.habittrack.app.data.Habit.reminderKey() = listOf(id, reminderEnabled, reminderHour, reminderMinute)
 
-class HabitTrackApp : Application() {
+open class HabitTrackApp : Application() {
     val repository: HabitRepository by lazy {
         HabitRepository(HabitDatabase.getInstance(this).habitDao())
     }

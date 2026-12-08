@@ -2,6 +2,11 @@
 
 A habit tracker for Android with a HyperOS-style Liquid Glass design, built with Jetpack Compose.
 
+## Screenshots
+| Wave Mesh | Glass Tubes | Light theme | Settings |
+|---|---|---|---|
+| ![Today screen, dark theme, Wave Mesh graph](docs/screenshots/today-dark.png) | ![Today screen, dark theme, Glass Tubes graph](docs/screenshots/tubes-dark.png) | ![Today screen, light theme](docs/screenshots/today-light.png) | ![Settings screen](docs/screenshots/settings-light.png) |
+
 ## Features
 - **24-hour rolling habit cycles:** each habit's days count from when you started it, not from midnight.
 - **Swipeable graphs:** swipe the Today header to switch between Wave Mesh, Glass Tubes, Trend Line and Layered Area views of your habit history.
@@ -15,5 +20,7 @@ Requirements: JDK 17 and the Android SDK (API 35).
 ```sh
 ./gradlew assembleDebug
 ```
+
+`./gradlew assembleDemo` builds a separate **Lumen Demo** app (`com.habittrack.app.demo`) that installs beside the real one and seeds a month of sample habits, for screenshots.
 
 Package: `com.habittrack.app` · minSdk 26 · Room for storage.
