@@ -14,11 +14,23 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 1
-        versionName = "1.0"
+        versionName = "1.0.0"
+    }
+
+    // Release key lives outside the repo: set LUMEN_* in ~/.gradle/gradle.properties.
+    val releaseStore = providers.gradleProperty("LUMEN_STORE_FILE").orNull
+    signingConfigs {
+        if (releaseStore != null) create("release") {
+            storeFile = file(releaseStore)
+            storePassword = providers.gradleProperty("LUMEN_STORE_PASSWORD").get()
+            keyAlias = providers.gradleProperty("LUMEN_KEY_ALIAS").get()
+            keyPassword = providers.gradleProperty("LUMEN_KEY_PASSWORD").get()
+        }
     }
 
     buildTypes {
         release {
+            if (releaseStore != null) signingConfig = signingConfigs.getByName("release")
             // R8 code shrinking/optimisation plus unused-resource removal. Debug stays unminified
             // for fast incremental builds.
             isMinifyEnabled = true
