@@ -2,6 +2,11 @@
 
 <h1 align="center">Lumen</h1>
 
+<p align="center">
+  <a href="https://github.com/ong-ki/Lumen/releases/latest/download/Lumen-v1.0.0.apk"><img src="https://img.shields.io/badge/Download-APK-2EA44F?style=for-the-badge&logo=android&logoColor=white" alt="Download APK"></a>
+  <a href="https://github.com/ong-ki/Lumen/releases/latest"><img src="https://img.shields.io/github/v/release/ong-ki/Lumen?style=for-the-badge" alt="Latest release"></a>
+</p>
+
 A habit tracker for Android with a HyperOS-style Liquid Glass design, built with Jetpack Compose.
 
 ## Screenshots
