@@ -14,15 +14,16 @@ private fun HabitLog.isDoneDay(habit: Habit) =
 fun computeDayLevels(habits: List<Habit>, logs: List<HabitLog>, today: Long): Map<Long, DayLevel> {
     if (habits.isEmpty()) return emptyMap()
     val byId = habits.associateBy { it.id }
-    val created = habits.associate { it.id to it.createdEpochDay() }
-    val logsByDay = logs.groupBy { it.epochDay }
-    val start = minOf(created.values.min(), logs.minOfOrNull { it.epochDay } ?: today)
+    val started = habits.associate { it.id to it.startedEpochDay() }
+    val activeLogs = logs.filter { it.count > 0 }
+    val logsByDay = activeLogs.groupBy { it.epochDay }
+    val start = minOf(started.values.min(), activeLogs.minOfOrNull { it.epochDay } ?: today)
 
     val levels = HashMap<Long, DayLevel>()
     for (day in start..today) {
         val dayLogs = logsByDay[day].orEmpty()
         val eligible = habits.filter {
-            it.frequency == Frequency.DAILY && (created.getValue(it.id) <= day || dayLogs.any { l -> l.habitId == it.id })
+            it.frequency == Frequency.DAILY && (started.getValue(it.id) <= day || dayLogs.any { l -> l.habitId == it.id })
         }
         val done = dayLogs.filter { l -> byId[l.habitId]?.let { l.isDoneDay(it) } == true }.map { it.habitId }.toSet()
         levels[day] = when {

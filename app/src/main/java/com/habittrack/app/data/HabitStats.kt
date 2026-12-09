@@ -23,6 +23,8 @@ data class HabitStats(
     val totalCheckIns: Int,
     /** Days counted toward the day goal (see HabitDao.observeDoneDayCounts). */
     val doneDays: Int,
+    /** Effective start instant synchronized with contiguous completed History logs. */
+    val effectiveStartedAtMillis: Long = habit.startedAtMillis,
 ) {
     val goalDays: Int? get() = habit.goalDays
     val goalProgress: Float get() = goalDays?.let { (doneDays.toFloat() / it).coerceIn(0f, 1f) } ?: 0f
@@ -33,13 +35,29 @@ data class HabitStats(
 fun Habit.createdEpochDay(): Long =
     Instant.ofEpochMilli(createdAt).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay()
 
+fun Habit.startedEpochDay(zoneId: ZoneId = ZoneId.systemDefault()): Long =
+    startEpochDay(if (startedAtMillis > 0L) startedAtMillis else createdAt, zoneId)
+
 /**
- * Derives statistics from the habit's logs. A period counts as completed when its check-ins
- * reach the target recorded for that period (falling back to the habit's current target).
- * The current, still-open period never breaks a streak or lowers the completion rate.
+ * Derives statistics from the habit's logs, anchored strictly to [Habit.startedAtMillis].
+ * A period counts as completed when its check-ins reach the target recorded for that period
+ * (falling back to the habit's current target).
+ *
+ * When [nowMillis] is provided for a daily habit, rolling 24-hour cycle boundaries determine which
+ * days are closed (`startDay until startDay + elapsedCycles`) vs. still open (`>= openStart`).
+ * Open periods never break a streak or lower the completion rate when unfinished, yet count if
+ * the user manually completes them.
  */
-fun computeStats(habit: Habit, logs: List<HabitLog>, today: Long): HabitStats {
-    val createdDay = minOf(habit.createdEpochDay(), logs.minOfOrNull { it.epochDay } ?: Long.MAX_VALUE)
+fun computeStats(
+    habit: Habit,
+    logs: List<HabitLog>,
+    today: Long,
+    nowMillis: Long? = null,
+    zoneId: ZoneId = ZoneId.systemDefault(),
+): HabitStats {
+    val startDay = habit.startedEpochDay(zoneId)
+    val earliestActiveLogDay = logs.filter { it.count > 0 }.minOfOrNull { it.epochDay } ?: Long.MAX_VALUE
+    val createdDay = minOf(startDay, earliestActiveLogDay)
     val step = if (habit.frequency == Frequency.DAILY) 1L else 7L
     val firstStart = habit.frequency.periodStart(createdDay)
     val currentStart = habit.frequency.periodStart(today)
@@ -57,17 +75,38 @@ fun computeStats(habit: Habit, logs: List<HabitLog>, today: Long): HabitStats {
         }
         .toList()
 
-    val current = periods.lastOrNull()
-    val closed = if (current != null && !current.done) periods.dropLast(1) else periods
+    // Determine where the still-open rolling cycle starts so an unfinished in-progress 24h cycle
+    // never breaks streaks or lowers completion rate even across midnight.
+    val openStart = if (nowMillis != null && habit.frequency == Frequency.DAILY && habit.startedAtMillis > 0L) {
+        startDay + elapsedCycles(habit.startedAtMillis, nowMillis)
+    } else {
+        currentStart
+    }
+    val evaluated = periods.filter { it.start < openStart || it.done }
     val completed = periods.count { it.done }
+    val resetBoundaryDay = if (habit.resetAtMillis > 0L && habit.frequency == Frequency.DAILY) {
+        startEpochDay(habit.resetAtMillis, zoneId)
+    } else {
+        Long.MIN_VALUE
+    }
 
     var best = 0
     var run = 0
     periods.forEach { p ->
+        // An explicit Reset Timer starts a fresh streak boundary while preserving pre-reset Best Streak.
+        if (p.start == resetBoundaryDay) run = 0
         run = if (p.done) run + 1 else 0
         best = maxOf(best, run)
     }
-    val currentStreak = closed.asReversed().takeWhile { it.done }.count()
+    val currentStreak = evaluated
+        .asReversed()
+        .takeWhile { it.done && it.start >= resetBoundaryDay }
+        .count()
+    val effectiveStart = if (nowMillis != null) {
+        effectiveStartedAtMillis(habit, logs, nowMillis, zoneId)
+    } else {
+        habit.startedAtMillis
+    }
 
     return HabitStats(
         habit = habit,
@@ -75,11 +114,12 @@ fun computeStats(habit: Habit, logs: List<HabitLog>, today: Long): HabitStats {
         logsByDay = logs.associateBy { it.epochDay },
         today = today,
         createdDay = createdDay,
-        completionRate = if (closed.isEmpty()) 0f else completed.toFloat() / closed.size,
+        completionRate = if (evaluated.isEmpty()) 0f else completed.toFloat() / evaluated.size,
         currentStreak = currentStreak,
         bestStreak = best,
         completedPeriods = completed,
         totalCheckIns = logs.sumOf { it.count },
         doneDays = logs.count { it.count > 0 && (habit.frequency == Frequency.WEEKLY || it.count >= it.target) },
+        effectiveStartedAtMillis = effectiveStart,
     )
 }

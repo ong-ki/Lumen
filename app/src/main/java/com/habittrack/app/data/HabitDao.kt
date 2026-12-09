@@ -66,6 +66,9 @@ abstract class HabitDao {
     @Query("SELECT * FROM habit_logs ORDER BY epochDay")
     abstract fun observeAllLogs(): Flow<List<HabitLog>>
 
+    @Query("SELECT * FROM habit_logs")
+    abstract suspend fun allLogsOnce(): List<HabitLog>
+
     @Query("SELECT * FROM habit_logs WHERE habitId = :habitId ORDER BY epochDay")
     abstract fun observeLogsFor(habitId: Long): Flow<List<HabitLog>>
 
@@ -89,6 +92,12 @@ abstract class HabitDao {
 
     @Query("DELETE FROM habit_logs WHERE habitId = :habitId AND epochDay BETWEEN :from AND :to")
     abstract suspend fun deleteLogs(habitId: Long, from: Long, to: Long)
+
+    @Query("DELETE FROM habit_logs WHERE habitId = :habitId AND epochDay IN (:days) AND status = 'AUTO_DONE'")
+    abstract suspend fun deleteAutoDoneDays(habitId: Long, days: List<Long>)
+
+    @Query("UPDATE habit_logs SET status = 'MANUAL_DONE' WHERE habitId = :habitId AND epochDay < :beforeDay AND status = 'AUTO_DONE' AND count > 0")
+    abstract suspend fun archiveAutoDoneBefore(habitId: Long, beforeDay: Long)
 
     @Query("DELETE FROM habit_logs WHERE habitId = :habitId")
     abstract suspend fun deleteAllLogs(habitId: Long)
@@ -127,37 +136,112 @@ abstract class HabitDao {
         val habit = findById(habitId) ?: return false
         if (habit.isCompleted) return false
         val log = findLog(habitId, today)
-        upsertLog(HabitLog(habitId, today, (log?.count ?: 0) + 1, habit.targetCount))
+        upsertLog(HabitLog(habitId, today, (log?.count ?: 0) + 1, habit.targetCount, LogStatus.MANUAL_DONE))
         recompute(habitId, today)
         return findById(habitId)?.isCompleted == true
     }
 
     /**
-     * Sets the check-in count for any [day] (past or today); 0 removes the record.
+     * Sets the check-in count for any [day] (past or today); 0 marks [LogStatus.MANUAL_UNDONE]
+     * so the Auto-Done engine never overwrites the user's explicit choice.
      * Keeps the target recorded for that day if one exists. Returns the previous log (for undo).
      */
     @Transaction
     open suspend fun setDayCount(habitId: Long, day: Long, count: Int, today: Long): HabitLog? {
         val habit = findById(habitId) ?: return null
         val previous = findLog(habitId, day)
+        val target = previous?.target ?: habit.targetCount
         if (count <= 0) {
-            deleteLogs(habitId, day, day)
+            upsertLog(HabitLog(habitId, day, 0, target, LogStatus.MANUAL_UNDONE))
         } else {
-            upsertLog(HabitLog(habitId, day, count, previous?.target ?: habit.targetCount))
+            upsertLog(HabitLog(habitId, day, count, target, LogStatus.MANUAL_DONE))
         }
         recompute(habitId, today)
         return previous
     }
 
-    /** Clears this period's check-ins. Returns the removed logs (for undo). */
+    /** Clears this period's check-ins as MANUAL_UNDONE. Returns the removed logs (for undo). */
     @Transaction
     open suspend fun resetPeriod(habitId: Long, today: Long): List<HabitLog> {
         val habit = findById(habitId) ?: return emptyList()
         val from = habit.frequency.periodStart(today)
         val removed = logsInRange(habitId, from, today)
-        deleteLogs(habitId, from, today)
+        val undone = removed.map { it.copy(count = 0, status = LogStatus.MANUAL_UNDONE) }
+        if (undone.isNotEmpty()) upsertLogs(undone)
         recompute(habitId, today)
         return removed
+    }
+
+    /**
+     * Reconciles a single habit's `AUTO_DONE` logs against its exact [Habit.startedAtMillis] at
+     * [nowMillis]: deletes stale `AUTO_DONE` rows (when moved forward) and inserts missing elapsed
+     * `AUTO_DONE` cycles (when moved backward or after 24h completes), never overwriting manual
+     * logs (`MANUAL_DONE` or `MANUAL_UNDONE`).
+     */
+    @Transaction
+    open suspend fun reconcileHabitCycles(habitId: Long, nowMillis: Long, today: Long): Int {
+        val habit = findById(habitId) ?: return 0
+        val existingLogs = allLogsFor(habitId)
+        val rec = reconcileAutoDoneLogs(habit, existingLogs, nowMillis)
+        if (rec.staleAutoDoneDays.isNotEmpty()) {
+            rec.staleAutoDoneDays.chunked(500).forEach { chunk ->
+                deleteAutoDoneDays(habitId, chunk)
+            }
+        }
+        if (rec.missingAutoDoneLogs.isNotEmpty()) {
+            upsertLogs(rec.missingAutoDoneLogs)
+        }
+        recompute(habitId, today)
+        return rec.missingAutoDoneLogs.size
+    }
+
+    /** Inserts a new habit and immediately reconciles elapsed 24h cycles atomically. */
+    @Transaction
+    open suspend fun addHabitAndReconcile(habit: Habit, nowMillis: Long, today: Long): Long {
+        val newId = insert(habit.copy(id = 0, currentCount = 0, isCompleted = false, sortOrder = maxSortOrder() + 1))
+        reconcileHabitCycles(newId, nowMillis, today)
+        return newId
+    }
+
+    /** Updates a habit and immediately reconciles stale/missing AUTO_DONE cycles atomically. */
+    @Transaction
+    open suspend fun updateHabitAndReconcile(habit: Habit, nowMillis: Long, today: Long) {
+        // If the user explicitly edits startedAtMillis earlier than a prior reset boundary, lift the boundary.
+        val normalized = if (habit.resetAtMillis > 0L && habit.startedAtMillis < habit.resetAtMillis) {
+            habit.copy(resetAtMillis = 0L)
+        } else {
+            habit
+        }
+        update(normalized)
+        reconcileHabitCycles(normalized.id, nowMillis, today)
+    }
+
+    /**
+     * Resets a habit's timer cleanly to [nowMillis] (`0s` elapsed, `Current streak = 0`) while
+     * preserving all earlier completed historical days (`< today`) so `Best streak` stays accurate.
+     */
+    @Transaction
+    open suspend fun resetHabitTimer(habitId: Long, nowMillis: Long, today: Long) {
+        val habit = findById(habitId) ?: return
+        // Preserve past completed AUTO_DONE cycles as historical records for Best Streak.
+        archiveAutoDoneBefore(habitId, today)
+        // Clear any check-in on today so the fresh run starts cleanly at 0s.
+        deleteLogs(habitId, today, today)
+        update(habit.copy(startedAtMillis = nowMillis, resetAtMillis = nowMillis))
+        reconcileHabitCycles(habitId, nowMillis, today)
+    }
+
+    /**
+     * Reconciles all completed 24-hour cycles across all habits in Room, never overwriting
+     * existing manual logs (such as [LogStatus.MANUAL_UNDONE] or [LogStatus.MANUAL_DONE]).
+     */
+    @Transaction
+    open suspend fun autoCompleteElapsedCycles(nowMillis: Long, today: Long): Int {
+        var insertedCount = 0
+        allHabitsOnce().forEach { habit ->
+            insertedCount += reconcileHabitCycles(habit.id, nowMillis, today)
+        }
+        return insertedCount
     }
 
     /** Deletes the habit and its history. Returns the history (for undo). */
@@ -191,7 +275,7 @@ abstract class HabitDao {
      * live progress and sortOrder; progress is then re-derived against the restored target.
      */
     @Transaction
-    open suspend fun revertMetadata(snapshot: Habit, today: Long): Boolean {
+    open suspend fun revertMetadata(snapshot: Habit, today: Long, nowMillis: Long = System.currentTimeMillis()): Boolean {
         val current = findById(snapshot.id) ?: return false
         update(
             current.copy(
@@ -206,9 +290,11 @@ abstract class HabitDao {
                 reminderEnabled = snapshot.reminderEnabled,
                 reminderHour = snapshot.reminderHour,
                 reminderMinute = snapshot.reminderMinute,
+                startedAtMillis = snapshot.startedAtMillis,
+                resetAtMillis = snapshot.resetAtMillis,
             )
         )
-        recompute(snapshot.id, today)
+        reconcileHabitCycles(snapshot.id, nowMillis, today)
         return true
     }
 }

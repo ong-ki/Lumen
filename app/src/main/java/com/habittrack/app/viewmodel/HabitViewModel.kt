@@ -31,6 +31,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import com.habittrack.app.data.countedGoalDays
+import com.habittrack.app.data.nextCycleBoundaryDelayMillis
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -105,6 +107,19 @@ class HabitViewModel(
 
     private val filter = MutableStateFlow(HabitFilter.ALL)
     private val today = MutableStateFlow(LocalDate.now())
+    private val boundaryTick = MutableStateFlow(0L)
+
+    /**
+     * Second-precision ticker for live cycle timers. Cold: only runs while collected inside
+     * isolated timer composables, avoiding full-screen recompositions.
+     */
+    val secondTicker: Flow<Long> = flow {
+        while (currentCoroutineContext().isActive) {
+            val now = System.currentTimeMillis()
+            emit(now)
+            delay((1_000L - (now % 1_000L)).coerceAtLeast(50L) + 15L)
+        }
+    }
 
     /**
      * Minute ticker for rolling 24-hour cycles. Cold: it only runs while collected, and the
@@ -121,13 +136,14 @@ class HabitViewModel(
         combine(
             combine(repository.habits, repository.observeDoneDayCounts(), ::Pair),
             today, filter, combine(settings.themeMode, settings.waveSpeed, settings.graphStyle, ::Triple),
-            minuteTicker,
+            combine(minuteTicker, boundaryTick) { m, b -> maxOf(m, b) },
         ) { (habits, done), day, f, (theme, speed, gStyle), now ->
+            val effectiveNow = maxOf(now, System.currentTimeMillis())
             HabitUiState(
                 allHabits = habits,
                 // A logged day only counts toward the goal once its 24-hour window has elapsed.
-                doneDays = habits.associate { h -> h.id to countedGoalDays(done[h.id] ?: 0, h.startedAtMillis, now) },
-                nowMillis = now,
+                doneDays = habits.associate { h -> h.id to countedGoalDays(done[h.id] ?: 0, h.startedAtMillis, effectiveNow) },
+                nowMillis = effectiveNow,
                 today = day,
                 filter = f,
                 themeMode = theme,
@@ -152,8 +168,28 @@ class HabitViewModel(
     val celebrations: Flow<String> = _celebrations.receiveAsFlow()
 
     init {
-        // Re-derive every habit's progress whenever the date changes (and once at launch).
-        viewModelScope.launch { today.collect { repository.syncAll(it.toEpochDay()) } }
+        // Re-derive every habit's progress and catch up elapsed 24h cycles at launch and on date change.
+        viewModelScope.launch {
+            today.collect { day ->
+                val epochDay = day.toEpochDay()
+                repository.autoCompleteElapsedCycles(System.currentTimeMillis(), epochDay)
+                repository.syncAll(epochDay)
+            }
+        }
+        // Live Auto-Done scheduler: wakes at the exact second the soonest 24-hour boundary crosses.
+        viewModelScope.launch {
+            repository.habits.collectLatest { habits ->
+                if (habits.isEmpty()) return@collectLatest
+                while (currentCoroutineContext().isActive) {
+                    val now = System.currentTimeMillis()
+                    val delayMs = nextCycleBoundaryDelayMillis(habits, now) ?: break
+                    delay(delayMs + 50L)
+                    val triggeredAt = System.currentTimeMillis()
+                    repository.autoCompleteElapsedCycles(triggeredAt, currentDay())
+                    boundaryTick.value = triggeredAt
+                }
+            }
+        }
         // Tick over at local midnight while the app stays open.
         viewModelScope.launch {
             while (true) {
@@ -165,15 +201,27 @@ class HabitViewModel(
         }
     }
 
-    /** Live statistics for one habit; emits null once the habit no longer exists. */
+    /** Live statistics for one habit anchored strictly to startedAtMillis; emits null once deleted. */
     fun statsFor(habitId: Long): Flow<HabitStats?> =
-        combine(repository.observeHabit(habitId), repository.observeLogsFor(habitId), today) { habit, logs, day ->
-            habit?.let { computeStats(it, logs, day.toEpochDay()) }
+        combine(
+            repository.observeHabit(habitId),
+            repository.observeLogsFor(habitId),
+            today,
+            minuteTicker,
+        ) { habit, logs, day, now ->
+            val effectiveNow = maxOf(now, System.currentTimeMillis())
+            habit?.let { computeStats(it, logs, day.toEpochDay(), nowMillis = effectiveNow) }
         }
 
-    /** Call when the app returns to the foreground: the date may have changed while asleep. */
+    /** Call when the app returns to the foreground: catch up any 24h cycles and date changes. */
     fun refreshDay() {
-        today.value = LocalDate.now()
+        val current = LocalDate.now()
+        today.value = current
+        val now = System.currentTimeMillis()
+        boundaryTick.value = now
+        viewModelScope.launch {
+            repository.autoCompleteElapsedCycles(now, current.toEpochDay())
+        }
     }
 
     /** Current day, also nudging [today] forward if midnight passed unnoticed. */
@@ -225,20 +273,48 @@ class HabitViewModel(
 
     val notificationsEnabled: StateFlow<Boolean> = settings.notificationsEnabled
 
+    val progressNotificationsEnabled: StateFlow<Boolean> = settings.progressNotificationsEnabled
+    fun setProgressNotificationsEnabled(on: Boolean) = settings.setProgressNotificationsEnabled(on)
+
+    val dailyMotivationEnabled: StateFlow<Boolean> = settings.dailyMotivationEnabled
+    fun setDailyMotivationEnabled(on: Boolean) = settings.setDailyMotivationEnabled(on)
+
+    val dailyMotivationHour: StateFlow<Int> = settings.dailyMotivationHour
+    val dailyMotivationMinute: StateFlow<Int> = settings.dailyMotivationMinute
+    fun setDailyMotivationTime(hour: Int, minute: Int) = settings.setDailyMotivationTime(hour, minute)
+
+    val motivationTopic: StateFlow<com.habittrack.app.data.MotivationTopic> = settings.motivationTopic
+    fun setMotivationTopic(topic: com.habittrack.app.data.MotivationTopic) = settings.setMotivationTopic(topic)
+
     /** Inserts when id == 0; otherwise updates and offers Undo back to the pre-edit values. */
     fun saveHabit(habit: Habit) = viewModelScope.launch {
         if (habit.title.isBlank()) return@launch
         val sanitized = habit.copy(targetCount = habit.targetCount.coerceAtLeast(1))
+        val now = System.currentTimeMillis()
+        val day = currentDay()
         if (sanitized.id == 0L) {
-            // The editor builds its draft on open; the habit truly starts when it is saved.
-            val now = System.currentTimeMillis()
-            repository.addHabit(sanitized.copy(createdAt = now, startedAtMillis = now))
+            val startAnchor = if (sanitized.startedAtMillis > 0L) sanitized.startedAtMillis else now
+            repository.addHabit(sanitized.copy(createdAt = now, startedAtMillis = startAnchor), now, day)
             return@launch
         }
         val previous = uiState.value.allHabits.find { it.id == sanitized.id }
         if (previous != null && previous.sameMetadataAs(sanitized)) return@launch // nothing changed
-        repository.updateHabit(sanitized, currentDay())
+        repository.updateHabit(sanitized, day, now)
         if (previous != null) _events.send(HabitEvent.Edited(previous))
+    }
+
+    /** Direct update of a habit's exact start instant (e.g. from Habit Detail). */
+    fun updateStartTime(habit: Habit, startedAtMillis: Long) {
+        if (habit.startedAtMillis == startedAtMillis) return
+        saveHabit(habit.copy(startedAtMillis = startedAtMillis))
+    }
+
+    /** Resets a habit's timer to now (0s) and clears the current active streak cleanly. */
+    fun resetTimer(habit: Habit) = viewModelScope.launch {
+        val now = System.currentTimeMillis()
+        val day = currentDay()
+        repository.resetTimer(habit.id, now, day)
+        boundaryTick.value = now
     }
 
     fun deleteHabit(habit: Habit) = viewModelScope.launch {
@@ -299,8 +375,8 @@ class HabitViewModel(
             is HabitEvent.Reset -> repository.restoreLogs(
                 event.snapshot.id, event.from, event.to, event.removedLogs, day,
             )
-            // Reverts only metadata; progress and sortOrder changed since are kept.
-            is HabitEvent.Edited -> repository.revertMetadata(event.snapshot, day)
+            // Reverts only metadata; progress and sortOrder changed since are kept, and cycles reconcile.
+            is HabitEvent.Edited -> repository.revertMetadata(event.snapshot, day, System.currentTimeMillis())
         }
     }
 
@@ -319,4 +395,4 @@ private fun Habit.sameMetadataAs(other: Habit) =
         colorHex == other.colorHex && frequency == other.frequency && targetCount == other.targetCount &&
         goalDays == other.goalDays && timeOfDay == other.timeOfDay &&
         reminderEnabled == other.reminderEnabled && reminderHour == other.reminderHour &&
-        reminderMinute == other.reminderMinute
+        reminderMinute == other.reminderMinute && startedAtMillis == other.startedAtMillis

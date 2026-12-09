@@ -1,18 +1,24 @@
 package com.habittrack.app.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
@@ -24,6 +30,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.LocalContentColor
@@ -40,9 +47,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.habittrack.app.ui.theme.GlassShapes
+import com.habittrack.app.ui.theme.glassRim
 import com.habittrack.app.ui.theme.liquidGlass
+import com.habittrack.app.ui.theme.liquidGlassSurface
 import com.habittrack.app.ui.theme.tabular
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -111,6 +121,149 @@ fun GlassActionPill(modifier: Modifier = Modifier, content: @Composable RowScope
         verticalAlignment = Alignment.CenterVertically,
         content = content,
     )
+}
+
+/**
+ * Unified 24.dp HyperOS 4 Liquid Glass dialog used across the entire app for consistent
+ * container radius, hairline border, typography hierarchy (19.sp bold title, 14.sp muted
+ * subtitle), and bottom pill action bar.
+ */
+@Composable
+fun LumenDialog(
+    title: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    headerTrailing: (@Composable () -> Unit)? = null,
+    dismissLabel: String? = "Cancel",
+    confirmLabel: String = "Done",
+    confirmColor: Color = MaterialTheme.colorScheme.primary,
+    confirmEnabled: Boolean = true,
+    onConfirm: () -> Unit = onDismiss,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(24.dp)
+    val cancelPress = remember { MutableInteractionSource() }
+    val confirmPress = remember { MutableInteractionSource() }
+
+    Dialog(onDismissRequest = onDismiss) {
+        CompositionLocalProvider(LocalContentColor provides scheme.onSurface) {
+            Column(
+                modifier = modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 580.dp)
+                    .liquidGlass(shape, elevated = true)
+                    .padding(20.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = scheme.onSurface,
+                        )
+                        if (subtitle != null) {
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                text = subtitle,
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    headerTrailing?.invoke()
+                }
+
+                Spacer(Modifier.height(14.dp))
+                content()
+                Spacer(Modifier.height(18.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (dismissLabel != null) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .pressBounce(cancelPress, 0.95f)
+                                .liquidGlassSurface(CircleShape, shadow = false)
+                                .clip(CircleShape)
+                                .clickable(cancelPress, ripple(), onClick = onDismiss),
+                        ) {
+                            Text(
+                                text = dismissLabel,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                            .pressBounce(confirmPress, 0.95f)
+                            .alpha(if (confirmEnabled) 1f else 0.45f)
+                            .clip(CircleShape)
+                            .background(confirmColor)
+                            .glassRim(CircleShape)
+                            .clickable(
+                                interactionSource = confirmPress,
+                                indication = ripple(color = Color.White),
+                                enabled = confirmEnabled,
+                                onClick = onConfirm,
+                            ),
+                    ) {
+                        Text(
+                            text = confirmLabel,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (confirmColor == scheme.primary) scheme.onPrimary else Color.White,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Unified confirmation dialog built on [LumenDialog] (used for Reset Timer, Delete Habit, etc.). */
+@Composable
+fun LumenConfirmDialog(
+    title: String,
+    message: String,
+    confirmLabel: String,
+    confirmColor: Color,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    LumenDialog(
+        title = title,
+        onDismiss = onDismiss,
+        dismissLabel = "Cancel",
+        confirmLabel = confirmLabel,
+        confirmColor = confirmColor,
+        onConfirm = onConfirm,
+    ) {
+        Text(
+            text = message,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 /** Quick-adjust dialog for setting one day's exact count on a multi-target habit. */

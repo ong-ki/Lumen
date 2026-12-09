@@ -15,4 +15,11 @@ class Converters {
     @TypeConverter
     fun toTimeOfDay(value: String): TimeOfDay =
         runCatching { TimeOfDay.valueOf(value) }.getOrDefault(TimeOfDay.ALL_DAY)
+
+    @TypeConverter
+    fun fromLogStatus(value: LogStatus): String = value.name
+
+    @TypeConverter
+    fun toLogStatus(value: String): LogStatus =
+        runCatching { LogStatus.valueOf(value) }.getOrDefault(LogStatus.MANUAL_DONE)
 }

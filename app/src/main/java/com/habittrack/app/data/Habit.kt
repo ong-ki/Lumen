@@ -16,7 +16,7 @@ data class Habit(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val title: String,
     val description: String = "",
-    val iconName: String = "CheckCircle",
+    val iconName: String = "fire",
     val colorHex: String = "#6750A4",
     val frequency: Frequency = Frequency.DAILY,
     val targetCount: Int = 1,
@@ -34,10 +34,12 @@ data class Habit(
     @ColumnInfo(defaultValue = "NULL") val reminderMinute: Int? = null,
     /** Exact start instant; the habit's rolling 24-hour days are counted from here. */
     @ColumnInfo(defaultValue = "0") val startedAtMillis: Long = System.currentTimeMillis(),
+    /** Explicit Reset Timer boundary (0L = never reset); preserves earlier logs for Best Streak. */
+    @ColumnInfo(defaultValue = "0") val resetAtMillis: Long = 0L,
 )
 
 /** Goal presets offered in the editor; null = ongoing. */
-val GoalDayOptions: List<Int?> = listOf(null, 7, 30, 60, 90)
+val GoalDayOptions: List<Int?> = listOf(null, 7, 14, 30, 90)
 
 /** Completed-day count for one habit (see HabitDao.observeDoneDayCounts). */
 data class HabitDayCount(val habitId: Long, val days: Int)

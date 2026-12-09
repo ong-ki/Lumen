@@ -61,16 +61,9 @@ import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.lerp
 import com.habittrack.app.ui.theme.LocalGlassDark
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -119,8 +112,8 @@ fun CenteredHeader(
 ) {
     Box(modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp)) {
         Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically, content = leading)
-        // Title is kept clear of the leading (1 icon) and trailing (2 icons) slots and crossfades
-        // with a soft rise whenever the text changes.
+        // Title stays clear of the single trailing Settings icon, giving the rolling Daily
+        // Reminder marquee generous horizontal room while remaining symmetrically centered.
         AnimatedContent(
             targetState = title,
             transitionSpec = {
@@ -130,7 +123,7 @@ fun CenteredHeader(
             },
             contentAlignment = Alignment.Center,
             label = "headerTitle",
-            modifier = Modifier.align(Alignment.Center).padding(horizontal = 92.dp),
+            modifier = Modifier.align(Alignment.Center).padding(horizontal = 52.dp),
         ) { text ->
             // Short titles sit still; titles wider than the slot roll as a calm marquee with soft
             // faded edges. Each new title gets a fresh composable, so the marquee restarts cleanly.
@@ -253,8 +246,12 @@ fun WeekStrip(
         val density = LocalDensity.current
         val itemWidthPx = with(density) { itemWidth.toPx() }
 
-        // Lens shadow sits under the dates so the glass appears raised above the strip.
-        LensShadow(dark)
+        // Clean matte elevated pill under the centered day with a crisp 1.dp accent border.
+        MatteCenterPill(
+            dark = dark,
+            surfaceColor = if (dark) scheme.surfaceVariant else scheme.surface,
+            borderColor = scheme.primary,
+        )
 
         LazyRow(
             state = listState,
@@ -350,8 +347,6 @@ fun WeekStrip(
             }
         }
         }
-        // Thick glass lens over the centre day. Draw-only: taps pass through to the dates.
-        GlassLens(dark, scheme.primary)
     }
 }
 
@@ -359,103 +354,26 @@ private val LensShape = RoundedCornerShape(14.dp)
 private val LensWidth = 44.dp
 private val LensHeight = 54.dp
 
-/** Soft drop shadow beneath the lens (drawn under the dates, outside the glass). */
-@Composable
-private fun LensShadow(dark: Boolean) {
-    Spacer(
-        Modifier
-            .width(LensWidth)
-            .height(LensHeight)
-            .drawWithCache {
-                val corner = 14.dp.toPx()
-                // Soft, diffused float shadow biased downward so it melts into the graph glow.
-                val base = if (dark) 0.34f else 0.10f
-                val steps = 10
-                val shade = Color.Black.copy(alpha = base / steps)
-                val stepPx = 1.8.dp.toPx()
-                val drop = 3.dp.toPx()
-                onDrawBehind {
-                    for (i in steps downTo 1) {
-                        val spread = stepPx * i
-                        drawRoundRect(
-                            color = shade,
-                            // Spread mostly sideways and only slightly down, so the shadow stays
-                            // within the strip and is never cut by its lower edge.
-                            topLeft = Offset(-spread * 0.5f, drop - spread * 0.25f),
-                            size = Size(size.width + spread, size.height + spread * 0.9f),
-                            cornerRadius = CornerRadius(corner + spread),
-                        )
-                    }
-                }
-            }
-    )
-}
-
 /**
- * Raised thick-glass capsule: frosted refraction fill, a cool caustic glow at the base, an inner
- * top sheen, and a bevelled specular rim that is brightest along the top and bottom edges.
+ * Clean matte elevated card pill beneath the centered day cell (`#1C2229` dark / `#FFFFFF` light)
+ * framed by a crisp `1.dp` sky-cyan (`#38BDF8` / `#0284C7`) border with no glossy highlight.
  */
 @Composable
-private fun GlassLens(dark: Boolean, tint: Color) {
+private fun MatteCenterPill(dark: Boolean, surfaceColor: Color, borderColor: Color) {
     Spacer(
         Modifier
             .width(LensWidth)
             .height(LensHeight)
+            .shadow(
+                elevation = if (dark) 4.dp else 2.dp,
+                shape = LensShape,
+                clip = false,
+                ambientColor = Color.Black.copy(alpha = if (dark) 0.30f else 0.08f),
+                spotColor = Color.Black.copy(alpha = if (dark) 0.30f else 0.10f),
+            )
             .clip(LensShape)
-            .drawWithCache {
-                // The lens is static: every brush and stroke is built once per size/theme.
-                val corner = CornerRadius(14.dp.toPx())
-                // Body: light refracts brighter at the top, thinner through the middle.
-                val body = Brush.verticalGradient(
-                    0f to Color.White.copy(alpha = if (dark) 0.14f else 0.42f),
-                    0.45f to Color.White.copy(alpha = if (dark) 0.03f else 0.12f),
-                    1f to Color.White.copy(alpha = if (dark) 0.08f else 0.26f),
-                )
-                // Cool caustic pooling at the lower edge.
-                val caustic = Brush.verticalGradient(
-                    0.55f to Color.Transparent,
-                    1f to tint.copy(alpha = if (dark) 0.22f else 0.16f),
-                )
-                // Inner top sheen, inset from the rim.
-                val inset = 3.dp.toPx()
-                val sheen = Brush.verticalGradient(
-                    0f to Color.White.copy(alpha = if (dark) 0.30f else 0.70f),
-                    1f to Color.Transparent,
-                    startY = inset,
-                    endY = size.height * 0.42f,
-                )
-                val sheenCorner = CornerRadius(13.dp.toPx())
-                // Bevelled specular rim: bright top, dim flanks, bright bottom.
-                val stroke = 1.75.dp.toPx()
-                val rim = Brush.verticalGradient(
-                    0f to Color.White.copy(alpha = 0.95f),
-                    0.22f to Color.White.copy(alpha = if (dark) 0.28f else 0.55f),
-                    0.70f to Color.White.copy(alpha = if (dark) 0.14f else 0.35f),
-                    1f to lerp(Color.White, tint, 0.35f).copy(alpha = if (dark) 0.75f else 0.85f),
-                )
-                val rimStroke = Stroke(stroke)
-                val rimCorner = CornerRadius(16.dp.toPx() - stroke / 2)
-                val edgeStroke = Stroke(0.75.dp.toPx())
-                onDrawBehind {
-                    drawRoundRect(body, cornerRadius = corner)
-                    drawRoundRect(caustic, cornerRadius = corner)
-                    drawRoundRect(
-                        sheen,
-                        topLeft = Offset(inset, inset),
-                        size = Size(size.width - inset * 2, size.height * 0.42f - inset),
-                        cornerRadius = sheenCorner,
-                    )
-                    drawRoundRect(
-                        rim,
-                        topLeft = Offset(stroke / 2, stroke / 2),
-                        size = Size(size.width - stroke, size.height - stroke),
-                        cornerRadius = rimCorner,
-                        style = rimStroke,
-                    )
-                    // Thin outer edge so the lens reads against light backgrounds too.
-                    if (!dark) drawRoundRect(Color.Black.copy(alpha = 0.10f), cornerRadius = corner, style = edgeStroke)
-                }
-            }
+            .background(surfaceColor)
+            .border(1.dp, borderColor, LensShape)
     )
 }
 
@@ -521,8 +439,12 @@ private fun DayLogRow(habit: Habit, count: Int, onSet: (Int) -> Unit) {
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.size(32.dp).clip(GlassShapes.Pill).background(accent),
-        ) { Icon(iconFor(habit.iconName), contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) }
+            modifier = Modifier
+                .size(34.dp)
+                .clip(GlassShapes.Pill)
+                .background(accent.copy(alpha = 0.14f))
+                .border(0.8.dp, accent.copy(alpha = 0.30f), GlassShapes.Pill),
+        ) { AppleEmoji(emojiKey = habit.iconName, size = 22.dp) }
         Text(
             habit.title,
             style = MaterialTheme.typography.bodyLarge,
